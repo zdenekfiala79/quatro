@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quarto – v14 (kompaktní zásobník)</title>
+<style>
+  :root{
+    --bg:#0f172a; --panel:#111827; --text:#e5e7eb; --muted:#9ca3af; --accent:#60a5fa;
+    --win:#34d399; --board:#1f2937; --grid:#374151; --light:#e8dbc6; --dark:#4a3f35;
+  }
+  *{ box-sizing:border-box }
+  body{
+    margin:0; font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial; color:var(--text);
+    background:linear-gradient(160deg,#0b1024 0%, #0f172a 40%, #0b1324 100%);
+    display:grid; min-height:100dvh; gap:16px; grid-template-columns:1fr 360px; padding:16px;
+  }
+  header{ grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:12px }
+  h1{ font-size:20px; margin:0; font-weight:700 }
+  button{ cursor:pointer; background:#1f2937; color:var(--text); border:1px solid #2b3545; border-radius:8px; padding:8px 12px; font-weight:600; transition:.15s }
+  button:hover{ transform:translateY(-1px); box-shadow:0 6px 18px rgba(0,0,0,.25) }
+  button:disabled{ opacity:.5; cursor:not-allowed; transform:none; box-shadow:none }
+  .pill{ font-size:12px; padding:4px 8px; border-radius:999px; border:1px solid #2b3545; background:#0c1224; color:#cbd5e1 }
+  .divider{ height:1px; background:#243046; margin:6px 0 }
+
+  main{ display:grid; grid-template-columns:1fr; gap:16px }
+  .board{
+    aspect-ratio:1/1; max-width:min(80vh,80vw); width:100%; background:var(--board);
+    border:1px solid #2b3545; border-radius:12px; padding:10px; margin:auto;
+    display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(4,1fr); gap:10px;
+    box-shadow: inset 0 0 0 1px #000, 0 10px 30px rgba(0,0,0,.35);
+  }
+  .cell{ background:linear-gradient(180deg,#111827,#0b1024); border:1px solid var(--grid); border-radius:10px; position:relative; display:flex; align-items:center; justify-content:center; transition:.12s }
+  .cell.empty:hover{ box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px rgba(96,165,250,.15) }
+  .cell.win{ outline:3px solid var(--win); box-shadow:0 0 0 4px rgba(52,211,153,.25) inset }
+
+  /* === KAMENY – sjednocené poměry === */
+  .piece{ width:50%; height:50%; display:grid; place-items:center; position:relative; filter:drop-shadow(0 6px 8px rgba(0,0,0,.35)); transition:transform .12s }
+  .piece.small{ width:50%; height:50% }
+  .piece.tiny { width:50%; height:auto }
+  .piece.short{ width:50%; height:50% }   /* 1:1 */
+  .piece.tall { width:50%; height:100% }  /* 2:1 */
+
+  .geom{ width:100%; height:100%; border-radius:16px; background:var(--dark); border:3px solid rgba(0,0,0,.35); position:relative; display:grid; place-items:center }
+  .light .geom{ background:var(--light); border-color:rgba(0,0,0,.2) }
+  .round .geom{ border-radius:999px }
+  .square .geom{ border-radius:0 }
+
+  /* HOLLOW: transparentní dutina přes CSS masku (dědí tvar z border-radius) */
+  .hollow .geom{
+    --ring: 18%;
+    padding: var(--ring);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; /* Chrome/Safari */
+            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+       mask-composite: exclude;  /* Firefox */
+  }
+
+  aside{ background:var(--panel); border:1px solid #202a3a; border-radius:12px; padding:14px; display:grid; gap:14px; height:fit-content; align-self:flex-start; position:sticky; top:16px }
+  .status{ display:grid; gap:6px }
+  .phase{ font-weight:700 }
+  .who{ color:var(--muted) }
+  .winbanner{ padding:10px; background:rgba(52,211,153,.1); color:#d1fae5; border:1px solid rgba(52,211,153,.35); border-radius:10px; display:none; gap:8px; align-items:center }
+  .winbanner.show{ display:flex }
+
+  .selected-box{ display:flex; align-items:flex-start; gap:10px; padding:10px; border:1px dashed #2b3545; border-radius:10px; min-height:150px; background:rgba(255,255,255,.02) }
+  .selected-box .piece{ width:70px; height:70px }
+  .selected-box .piece.tall{ width:70px; height:140px }
+  .selected-box .hint{ color:var(--muted); font-size:14px }
+
+  /* === ŘAZENÍ & FILTRY === */
+  .sortbar, .filterbar{ display:flex; gap:8px; flex-wrap:wrap; align-items:center }
+  .sortbar .label, .filterbar .label{ color:var(--muted); font-size:12px }
+  .sortBtn, .filterBtn{ cursor:pointer; background:#0c1224; color:var(--text); border:1px solid #22304a; border-radius:8px; padding:6px 8px; font-size:12px }
+  .sortBtn:hover, .filterBtn:hover{ box-shadow:0 4px 10px rgba(0,0,0,.25) }
+  .sortBtn.active{ outline:2px solid var(--accent) }
+  .filterbar .chk{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted) }
+  .filterbar .chk input{ accent-color: var(--accent) }
+
+  /* === ZÁSOBNÍK === */
+  .supply{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; padding:6px; background:#0c1224; border-radius:10px; border:1px solid #22304a }
+  .supply .slot{ background:#0a0f1f; border:1px solid #1f2b42; border-radius:10px; display:grid; place-items:center; padding:10px; min-height:110px; transition:.12s ease; position:relative; overflow:visible }
+  .supply .slot:hover{ z-index:2 }
+  .supply .piece.tiny{ will-change:transform }
+  /* Přesné poměry miniatur pomocí aspect-ratio */
+  .supply .piece.tiny .geom{ border-width:5px; box-shadow:0 0 0 1px rgba(0,0,0,.35) }
+  .supply .piece.tiny.short{ width:56%; height:auto; aspect-ratio: 1 / 1; }
+  .supply .piece.tiny.tall { width:56%; height:auto; aspect-ratio: 1 / 2; }
+  /* Duté v miniaturách: trochu širší prstenec */
+  .supply .piece.tiny.hollow .geom{ --ring: 22%; }
+
+  /* === Kompaktní režim zásobníku (přepíná se třídou .compact na #supply) === */
+  .supply.compact .slot{ min-height:84px; padding:6px }
+  .supply.compact .piece.tiny .geom{ border-width:4px }
+  .supply.compact .piece.tiny.short{ width:52%; height:auto; aspect-ratio: 1 / 1; }
+  .supply.compact .piece.tiny.tall { width:52%; height:auto; aspect-ratio: 1 / 2; }
+  @media (hover: hover) and (pointer: fine){ .supply.compact .slot:hover .piece.tiny{ transform:scale(1.10) } }
+  @media (hover: none){ .supply.compact .slot:active .piece.tiny{ transform:scale(1.04) } }
+  @media (max-width:640px){ .supply.compact .slot{ min-height:78px } }
+
+  /* === Mobilní optimalizace (v14 standard) === */
+  @media (max-width: 640px){
+    body{
+      grid-template-columns: 1fr;
+      gap: 10px;
+      padding: max(10px, env(safe-area-inset-top))
+               max(10px, env(safe-area-inset-right))
+               max(10px, env(safe-area-inset-bottom))
+               max(10px, env(safe-area-inset-left));
+    }
+    header{ flex-wrap:wrap; row-gap:8px }
+    h1{ font-size:clamp(18px,5vw,20px) }
+    main{ order:1 }
+    aside{ order:2; position:static; top:auto; width:100% }
+    .board{ max-width:94vw; padding:8px; gap:6px }
+    .cell{ border-radius:8px }
+    .board .cell{ touch-action:manipulation; -webkit-tap-highlight-color:transparent }
+    .supply{ grid-template-columns:repeat(3,1fr); gap:8px }
+    .supply .slot{ min-height:96px; padding:8px }
+  }
+  @media (max-width:380px){ .supply{ grid-template-columns:repeat(2,1fr) } }
+  button, .sortBtn, .filterBtn{ min-height:44px }
+  @media (hover:hover) and (pointer:fine){ .supply .slot:hover .piece.tiny{ transform:scale(1.12) } }
+  @media (hover:none){ .supply .slot:active .piece.tiny{ transform:scale(1.06) } }
+  @media (prefers-reduced-motion: reduce){ *{ transition:none !important } }
+
+
+/* === Pouze mobil: zásobník hned pod deskou, 8 sloupců === */
+@media (max-width: 640px){
+  .supply.mobile-inline{
+    grid-template-columns: repeat(8, 1fr);
+    gap: 4px;
+    padding: 4px;
+  }
+  .supply.mobile-inline .slot{
+    min-height: 56px;
+    padding: 4px;
+    border-radius: 8px;
+  }
+  /* Miniatury menší, zachován přesný poměr */
+  .supply.mobile-inline .piece.tiny .geom{ border-width:4px; box-shadow:0 0 0 1px rgba(0,0,0,.3) }
+  .supply.mobile-inline .piece.tiny.short{ width:78%; height:auto; aspect-ratio: 1 / 1; }
+  .supply.mobile-inline .piece.tiny.tall { width:78%; height:auto; aspect-ratio: 1 / 2; }
+}
+
+</style>
+</head>
+<body>
+  <header>
+    <h1>Quarto – v14</h1>
+    <div style="display:flex; gap:8px; align-items:center">
+      <button id="undoBtn" title="Vrátit poslední akci (Z)">↶ Zpět</button>
+      <button id="resetBtn" title="Začít znovu (R)">Nová hra</button>
+      <span class="pill" id="turnPill">Na tahu: Hráč 1</span>
+      <span class="pill" id="rulePill" style="display:none">2×2 čtverce povoleny</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="board" id="board" aria-label="Herní deska 4×4"></div>
+    <!-- anchor pro mobil: zásobník hned pod deskou -->
+    <div id="supplyMobileAnchor" aria-hidden="true"></div>
+  </main>
+
+  <aside>
+    <div class="status">
+      <div class="phase" id="phaseText">Fáze: Vyber kámen pro soupeře</div>
+      <div class="who" id="whoText">Na tahu: Hráč 1</div>
+      <div class="winbanner" id="winBanner">🎉 <strong id="winText">Někdo vyhrál</strong></div>
+      <div class="selected-box">
+        <div id="selectedPreview"></div>
+        <div class="hint" id="selectedHint">Vyber soupeři kámen ze zásobníku.</div>
+      </div>
+      <div class="divider"></div>
+      <label class="filterbar chk"><input type="checkbox" id="squareRule"> Povolit výhru i 2×2 čtvercem</label>
+    </div>
+
+    <div class="divider"></div>
+
+    <div id="panelControls">
+      <div class="filterbar" id="filterBar">
+        <span class="label">Filtrovat:</span>
+        <button class="filterBtn" data-attr="light" data-state="all">Barva: všechny</button>
+        <button class="filterBtn" data-attr="round" data-state="all">Tvar: všechny</button>
+        <button class="filterBtn" data-attr="tall"  data-state="all">Výška: všechny</button>
+        <button class="filterBtn" data-attr="solid" data-state="all">Plnost: všechny</button>
+        <span class="spacer"></span>
+        <label class="chk"><input type="checkbox" id="hideUsed"> Skrýt použité</label>
+        <label class="chk" style="margin-left:4px"><input type="checkbox" id="compactToggle"> Kompaktní zobrazení</label>
+      </div>
+      <div class="sortbar" id="sortBar">
+        <span class="label">Řadit podle:</span>
+        <button class="sortBtn" data-sort="light">Barva</button>
+        <button class="sortBtn" data-sort="round">Tvar</button>
+        <button class="sortBtn" data-sort="tall">Výška</button>
+        <button class="sortBtn" data-sort="solid">Plnost</button>
+        <button class="sortBtn" data-sort="default">Výchozí</button>
+      </div>
+      <div class="divider"></div>
+      <div id="supplyTitle" style="margin-bottom:6px; font-weight:700">Zásobník (vybírej kámen soupeři)</div>
+      <div class="supply" id="supply" aria-label="Zásobník kamenů"></div>
+    </div>
+  </aside>
+
+  <script>
+    const attrs = ["light","round","tall","solid"];
+    const state = {
+      board: Array(16).fill(null),
+      pieces: [],                   // {id, light, round, tall, solid, used:false}
+      currentPlayer: 1,
+      phase: "choose",             // start: vybírám kámen soupeři
+      selectedPieceId: null,
+      history: [],
+      gameOver:false,
+      allowSquares:false,
+      supplyOrder: Array.from({length:16}, (_,i)=>i),
+      filters: { light:null, round:null, tall:null, solid:null, hideUsed:false },
+    };
+
+    // --- Pieces ---
+    function makePieces(){
+      const arr=[]; for(let i=0;i<16;i++) arr.push({
+        id:i, light:!!(i&1), round:!!(i&2), tall:!!(i&4), solid:!!(i&8), used:false
+      }); return arr;
+    }
+    function pieceLabel(p){
+      return `${p.light?'světlý':'tmavý'}, ${p.round?'kulatý':'hranatý'}, ${p.tall?'vysoký':'nízký'}, ${p.solid?'plný':'dutý'}`;
+    }
+    function pieceNode(p, size="small"){
+      const outer = document.createElement("div");
+      outer.className = `piece ${size} ${p.tall?'tall':'short'} ${p.light?'light':''} ${p.round?'round':'square'} ${p.solid?'':'hollow'}`;
+      outer.setAttribute("role","img"); outer.setAttribute("aria-label", `Kámen #${p.id}: ${pieceLabel(p)}`);
+      const geom = document.createElement("div"); geom.className = "geom"; outer.appendChild(geom); return outer;
+    }
+
+    // --- Renderers ---
+    const boardEl=document.getElementById('board');
+    const supplyEl=document.getElementById('supply');
+    const selectedPreview=document.getElementById('selectedPreview');
+    const selectedHint=document.getElementById('selectedHint');
+    const phaseText=document.getElementById('phaseText');
+    const whoText=document.getElementById('whoText');
+    const winBanner=document.getElementById('winBanner');
+    const winText=document.getElementById('winText');
+    const undoBtn=document.getElementById('undoBtn');
+    const resetBtn=document.getElementById('resetBtn');
+    const squareRule=document.getElementById('squareRule');
+    const rulePill=document.getElementById('rulePill');
+    const turnPill=document.getElementById('turnPill');
+
+    function renderBoard(){
+      boardEl.innerHTML="";
+      for(let i=0;i<16;i++){
+        const cell=document.createElement('button'); cell.className='cell'; cell.dataset.index=i; cell.ariaLabel=`Pole ${i+1}`;
+        if(state.board[i]==null){
+          cell.classList.add('empty');
+          if(state.phase==='place') cell.title='Klikni pro položení vybraného kamene';
+          cell.addEventListener('click', onBoardCellClick);
+        }else{
+          const p=state.pieces[state.board[i]]; cell.appendChild(pieceNode(p));
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+
+    function renderSupply(){
+      supplyEl.innerHTML="";
+      for(const pid of state.supplyOrder){
+        const p = state.pieces[pid];
+        if(!pieceMatchesFilters(p)) continue;
+        const slot=document.createElement('div'); slot.className='slot'; slot.title=`#${p.id} – ${pieceLabel(p)}`;
+        if(p.used) slot.classList.add('unavailable');
+        else if(state.phase==='choose' && !state.gameOver){
+          slot.classList.add('pickable'); slot.addEventListener('click', ()=> chooseForOpponent(p.id));
+        }
+        slot.appendChild(pieceNode(p, 'tiny'));
+        supplyEl.appendChild(slot);
+      }
+    }
+
+    function renderSelected(){
+      selectedPreview.innerHTML="";
+      if(state.selectedPieceId==null){
+        selectedHint.textContent = (state.phase==='choose')? 'Vyber soupeři kámen ze zásobníku.' : 'Čeká se na výběr kamene soupeřem.';
+        return;
+      }
+      const p = state.pieces[state.selectedPieceId];
+      selectedPreview.appendChild(pieceNode(p));
+      selectedHint.textContent = `Kámen k položení: #${p.id} — ${pieceLabel(p)}`;
+    }
+
+    function renderStatus(){
+      phaseText.textContent = (state.phase==='place')? 'Fáze: Polož vybraný kámen' : 'Fáze: Vyber kámen pro soupeře';
+      whoText.textContent = `Na tahu: Hráč ${state.currentPlayer}`;
+      turnPill.textContent = `Na tahu: Hráč ${state.currentPlayer}`;
+      rulePill.style.display = state.allowSquares ? 'inline-block' : 'none';
+      winBanner.classList.toggle('show', state.gameOver);
+      undoBtn.disabled = state.history.length===0;
+    }
+
+    function renderAll(){ renderBoard(); renderSupply(); renderSelected(); renderStatus(); }
+
+    // --- Filters & Sorting ---
+    function pieceMatchesFilters(p){
+      const f=state.filters;
+      if(f.light!==null && p.light!==f.light) return false;
+      if(f.round!==null && p.round!==f.round) return false;
+      if(f.tall!==null  && p.tall !==f.tall ) return false;
+      if(f.solid!==null && p.solid!==f.solid) return false;
+      if(f.hideUsed && p.used) return false;
+      return true;
+    }
+    function setActiveSort(name){ document.querySelectorAll('.sortBtn').forEach(b=> b.classList.toggle('active', b.dataset.sort===name)); }
+    function sortSupply(by){
+      if(by==='default'){ state.supplyOrder = Array.from({length:16},(_,i)=>i); setActiveSort(by); return renderSupply(); }
+      const attr=by; const ids=Array.from({length:16},(_,i)=>i);
+      ids.sort((a,b)=>{ const pa=state.pieces[a], pb=state.pieces[b]; if(pa.used!==pb.used) return pa.used-pb.used; if(pa[attr]!==pb[attr]) return pa[attr]?-1:1; return a-b; });
+      state.supplyOrder=ids; setActiveSort(by); renderSupply();
+    }
+    function cycleFilter(btn){
+      const attr=btn.dataset.attr; const cur=btn.dataset.state||'all'; let next,label;
+      if(cur==='all'){ next='true'; label=labelFor(attr,true); }
+      else if(cur==='true'){ next='false'; label=labelFor(attr,false); }
+      else { next='all'; label=baseLabel(attr); }
+      btn.dataset.state=next; btn.textContent=label; state.filters[attr]=(next==='all')?null:(next==='true'); renderSupply();
+    }
+    function baseLabel(attr){ return attr==='light'?'Barva: všechny':attr==='round'?'Tvar: všechny':attr==='tall'?'Výška: všechny':'Plnost: všechny'; }
+    function labelFor(attr,val){
+      if(attr==='light') return val?'Barva: světlé':'Barva: tmavé';
+      if(attr==='round') return val?'Tvar: kulaté':'Tvar: hranaté';
+      if(attr==='tall')  return val?'Výška: vysoké':'Výška: nízké';
+      if(attr==='solid') return val?'Plnost: plné':'Plnost: duté';
+    }
+
+    // --- Výherní logika ---
+    const LINES=[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15],[0,4,8,12],[1,5,9,13],[2,6,10,14],[3,7,11,15],[0,5,10,15],[3,6,9,12]];
+    const SQUARES=[[0,1,4,5],[1,2,5,6],[2,3,6,7],[4,5,8,9],[5,6,9,10],[6,7,10,11],[8,9,12,13],[9,10,13,14],[10,11,14,15]];
+
+    function indicesWithPieces(idxs){ const ids=[]; for(const i of idxs){ const pid=state.board[i]; if(pid==null) return null; ids.push(pid);} return ids; }
+    function commonAttribute(pids){ const ps=pids.map(id=>state.pieces[id]); for(const a of attrs){ let s=0; for(const p of ps) s+=p[a]?1:0; if(s===0||s===ps.length) return {ok:true, attr:a}; } return {ok:false}; }
+    function checkWin(lastIndex){ const cand=LINES.filter(x=>x.includes(lastIndex)); if(state.allowSquares) cand.push(...SQUARES.filter(x=>x.includes(lastIndex)));
+      for(const line of cand){ const ids=indicesWithPieces(line); if(!ids) continue; const res=commonAttribute(ids); if(res.ok) return {win:true,cells:line,attr:res.attr}; }
+      if(state.board.every(x=>x!==null)) return {draw:true}; return {win:false}; }
+
+    // --- Historie ---
+    function pushHistory(){ state.history.push(JSON.stringify({board:state.board, pieces:state.pieces.map(p=>({...p})), currentPlayer:state.currentPlayer, phase:state.phase, selectedPieceId:state.selectedPieceId, gameOver:state.gameOver})); }
+    function restoreFromHistory(){ const snap=JSON.parse(state.history.pop()); Object.assign(state,{board:snap.board,pieces:snap.pieces,currentPlayer:snap.currentPlayer,phase:snap.phase,selectedPieceId:snap.selectedPieceId,gameOver:snap.gameOver}); renderAll(); }
+
+    // --- Akce ---
+    function onBoardCellClick(e){ if(state.gameOver||state.phase!=="place") return; const i=Number(e.currentTarget.dataset.index); if(state.board[i]!==null||state.selectedPieceId==null) return;
+      pushHistory(); state.board[i]=state.selectedPieceId; state.pieces[state.selectedPieceId].used=true;
+      const outcome=checkWin(i); if(outcome.win){ state.gameOver=true; winText.textContent=`Hráč ${state.currentPlayer} vyhrává – společný atribut: ` + (outcome.attr==="light"?"světlý/tmavý":outcome.attr==="round"?"kulatý/hranatý":outcome.attr==="tall"?"vysoký/nízký":"plný/dutý"); winBanner.classList.add('show'); renderAll(); return; }
+      if(outcome.draw){ state.gameOver=true; winText.textContent='Remíza – všech 16 kamenů je na desce.'; winBanner.classList.add('show'); renderAll(); return; }
+      state.selectedPieceId=null; state.phase='choose'; renderAll(); }
+
+    function chooseForOpponent(pieceId){ if(state.gameOver||state.phase!=="choose") return; const p=state.pieces[pieceId]; if(p.used) return; pushHistory(); state.selectedPieceId=pieceId; state.currentPlayer=3-state.currentPlayer; state.phase='place'; renderAll(); }
+
+    // --- Ovládání ---
+    undoBtn.addEventListener('click', ()=> state.history.length && restoreFromHistory());
+    resetBtn.addEventListener('click', ()=> newGame(false));
+    squareRule.addEventListener('change', ()=>{ state.allowSquares=squareRule.checked; rulePill.style.display= state.allowSquares?'inline-block':'none'; });
+    window.addEventListener('keydown', e=>{ const k=e.key.toLowerCase(); if(k==='z'&&state.history.length){ e.preventDefault(); restoreFromHistory(); } if(k==='r'){ e.preventDefault(); newGame(false);} });
+
+    document.querySelectorAll('.sortBtn').forEach(btn=> btn.addEventListener('click', ()=> sortSupply(btn.dataset.sort)));
+    document.querySelectorAll('.filterBtn').forEach(btn=> btn.addEventListener('click', ()=> cycleFilter(btn)));
+    document.getElementById('hideUsed').addEventListener('change', e=>{ state.filters.hideUsed = e.target.checked; renderSupply(); });
+
+    // --- Kompaktní zásobník (toggle + persist) ---
+    const compactToggle = document.getElementById('compactToggle');
+    if(compactToggle){
+      const savedCompact = localStorage.getItem('supplyCompact') === '1';
+      supplyEl.classList.toggle('compact', savedCompact);
+      compactToggle.checked = savedCompact;
+      compactToggle.addEventListener('change', ()=>{
+        const on = compactToggle.checked;
+        supplyEl.classList.toggle('compact', on);
+        localStorage.setItem('supplyCompact', on ? '1' : '0');
+      });
+    }
+
+    // --- Pouze mobilní změny: zásobník HNED pod deskou, 8 sloupců ---
+    const supplyHomeParent = supplyEl.parentElement; // wrapper v panelu
+    const supplyHomeNext = supplyEl.nextElementSibling; // může být null
+    const supplyMobileAnchor = document.getElementById('supplyMobileAnchor');
+    const mqMobile = window.matchMedia('(max-width: 640px)');
+
+    function placeSupply(){
+      if(mqMobile.matches){
+        // přesunout zásobník pod desku
+        if(supplyEl.parentElement !== supplyMobileAnchor){
+          supplyMobileAnchor.appendChild(supplyEl);
+        }
+        supplyEl.classList.add('mobile-inline'); // CSS: 8 sloupců, menší mezery
+      }else{
+        // vrátit zpět do panelu
+        if(supplyEl.parentElement !== supplyHomeParent){
+          if(supplyHomeNext){ supplyHomeParent.insertBefore(supplyEl, supplyHomeNext); }
+          else{ supplyHomeParent.appendChild(supplyEl); }
+        }
+        supplyEl.classList.remove('mobile-inline');
+      }
+    }
+    mqMobile.addEventListener('change', placeSupply);
+
+    // --- Init ---
+    function newGame(keepSquares=false){ state.board=Array(16).fill(null); state.pieces=makePieces(); state.currentPlayer=1; state.phase='choose'; state.selectedPieceId=null; state.history=[]; state.gameOver=false; state.allowSquares= keepSquares? state.allowSquares : squareRule.checked; rulePill.style.display= state.allowSquares?'inline-block':'none'; renderAll(); placeSupply(); }
+    (function init(){ state.pieces=makePieces(); state.allowSquares=squareRule.checked; rulePill.style.display= state.allowSquares?'inline-block':'none'; renderAll(); placeSupply(); })();
+  </script>
+
+<!-- AUTO: trigger change on checkboxes (ensures 'Skrýt použité' is ON) -->
+<script id="auto-dispatch-change">
+(function(){
+  function normalizeText(s){
+    return (s||'')
+      .replace(/[\s ]+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+  function findHideUsed(){
+    var labels = Array.from(document.querySelectorAll('label'));
+    // Najdi label obsahující text 'Skrýt použité'
+    var lbl = labels.find(function(l){ return normalizeText(l.textContent).indexOf('skrýt použité') !== -1; });
+    if (lbl){
+      var forId = lbl.getAttribute('for');
+      if (forId){
+        var byId = document.getElementById(forId);
+        if (byId && byId.type === 'checkbox') return byId;
+      }
+      var inside = lbl.querySelector('input[type=checkbox]');
+      if (inside) return inside;
+      var prev = lbl.previousElementSibling;
+      if (prev && prev.matches && prev.matches('input[type=checkbox]')) return prev;
+      var next = lbl.nextElementSibling;
+      if (next && next.matches && next.matches('input[type=checkbox]')) return next;
+    }
+    var guesses = ['hide-used','hide_used','hideUsed','filter-hide-used'];
+    for (var i=0;i<guesses.length;i++){
+      var g = document.getElementById(guesses[i]) || document.querySelector('input[name="'+guesses[i]+'"]');
+      if (g && g.type==='checkbox') return g;
+    }
+    return null;
+  }
+  function trigger(){
+    try{
+      var hideUsed = findHideUsed();
+      if (hideUsed) hideUsed.checked = true;
+      var boxes = document.querySelectorAll('input[type="checkbox"]');
+      boxes.forEach(function(cb){
+        cb.dispatchEvent(new Event('change', {bubbles:true}));
+      });
+    }catch(e){ if (window.console && console.warn) console.warn('auto-dispatch-change:', e); }
+  }
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(trigger, 0); }, { once: true });
+  }else{
+    setTimeout(trigger, 0);
+  }
+})();
+</script>
+</body>
+</html>
